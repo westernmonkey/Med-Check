@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedCheck — Drug &amp; Supplement Interactions</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['DM Sans', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            ink: { 950: '#0c1222', 800: '#1e293b', 500: '#64748b' },
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet" />
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased font-sans">
+  <div class="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-50 via-slate-50 to-slate-100"></div>
+
+  <header class="border-b border-slate-200/80 bg-white/70 backdrop-blur-md">
+    <div class="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+      <p class="text-xs font-semibold uppercase tracking-widest text-emerald-700">FDA labels · AI summary</p>
+      <h1 class="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">MedCheck</h1>
+      <p class="mt-2 max-w-xl text-slate-600">Enter 2–5 medications or supplements. We pull real FDA label interaction text, then summarize risks in plain English.</p>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm shadow-slate-200/50">
+      <div id="drug-fields" class="space-y-3">
+        <div class="flex gap-2">
+          <input type="text" class="drug-input flex-1 rounded-xl border border-slate-200 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20" placeholder="e.g. Warfarin" autocomplete="off" />
+        </div>
+        <div class="flex gap-2">
+          <input type="text" class="drug-input flex-1 rounded-xl border border-slate-200 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20" placeholder="e.g. Aspirin" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" id="add-drug" class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100">Add drug</button>
+        <button type="button" id="analyze-btn" class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2">
+          <span id="btn-label">Analyze interactions</span>
+          <svg id="btn-spinner" class="hidden h-4 w-4 animate-spin text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+        </button>
+        <p class="text-xs text-slate-500">2–5 unique names · OpenFDA + keys in <code class="rounded bg-slate-100 px-1">medcheck/.env</code></p>
+      </div>
+    </section>
+
+    <div id="alert-area" class="mt-6 hidden"></div>
+
+    <section id="results-section" class="mt-8 hidden">
+      <h2 class="text-lg font-semibold text-slate-950">Results</h2>
+      <p id="results-meta" class="mt-1 text-sm text-slate-500"></p>
+      <div id="results" class="mt-4 space-y-4"></div>
+    </section>
+  </main>
+
+  <footer class="mx-auto max-w-3xl px-4 pb-12 pt-4 sm:px-6">
+    <p class="text-center text-xs text-slate-500">Not medical advice. Always talk to a clinician or pharmacist about your medications.</p>
+  </footer>
+
+  <script>
+    const MAX_DRUGS = 5;
+    const severityColors = {
+      Major: 'bg-red-100 text-red-800 border-red-300',
+      Moderate: 'bg-orange-100 text-orange-800 border-orange-300',
+      Minor: 'bg-yellow-100 text-yellow-800 border-yellow-300',
+      Unknown: 'bg-gray-100 text-gray-600 border-gray-300',
+    };
+
+    const drugFields = document.getElementById('drug-fields');
+    const addBtn = document.getElementById('add-drug');
+    const analyzeBtn = document.getElementById('analyze-btn');
+    const btnLabel = document.getElementById('btn-label');
+    const btnSpinner = document.getElementById('btn-spinner');
+    const alertArea = document.getElementById('alert-area');
+    const resultsSection = document.getElementById('results-section');
+    const resultsMeta = document.getElementById('results-meta');
+    const resultsEl = document.getElementById('results');
+
+    function fdaSearchUrl(drug) {
+      const base = 'https://www.accessdata.fda.gov/scripts/cder/daf/index.cfm';
+      const params = new URLSearchParams({ event: 'BasicSearch.process', SearchTerm: drug });
+      return `${base}?${params.toString()}`;
+    }
+
+    function showAlert(kind, message) {
+      alertArea.classList.remove('hidden');
+      const styles =
+        kind === 'error'
+          ? 'border-red-200 bg-red-50 text-red-900'
+          : kind === 'warn'
+            ? 'border-amber-200 bg-amber-50 text-amber-900'
+            : 'border-slate-200 bg-slate-50 text-slate-800';
+      alertArea.innerHTML = `<div class="rounded-xl border px-4 py-3 text-sm ${styles}">${message}</div>`;
+    }
+
+    function clearAlert() {
+      alertArea.classList.add('hidden');
+      alertArea.innerHTML = '';
+    }
+
+    addBtn.addEventListener('click', () => {
+      const inputs = drugFields.querySelectorAll('.drug-input');
+      if (inputs.length >= MAX_DRUGS) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'flex gap-2';
+      wrap.innerHTML = `<input type="text" class="drug-input flex-1 rounded-xl border border-slate-200 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20" placeholder="Drug or supplement" autocomplete="off" />`;
+      drugFields.appendChild(wrap);
+      if (drugFields.querySelectorAll('.drug-input').length >= MAX_DRUGS) {
+        addBtn.disabled = true;
+        addBtn.classList.add('opacity-50', 'cursor-not-allowed');
+      }
+    });
+
+    function setLoading(loading) {
+      analyzeBtn.disabled = loading;
+      btnSpinner.classList.toggle('hidden', !loading);
+      btnLabel.textContent = loading ? 'Analyzing…' : 'Analyze interactions';
+    }
+
+    function renderCard(r) {
+      const sev = r.severity || 'Unknown';
+      const badgeClass = severityColors[sev] || severityColors.Unknown;
+      const symptoms = (r.symptoms_to_watch || []).slice(0, 3);
+      while (symptoms.length < 3) symptoms.push('—');
+
+      return `
+        <article class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div class="border-b border-slate-100 bg-slate-50/80 px-5 py-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-lg" aria-hidden="true">💊</span>
+              <h3 class="text-base font-semibold text-slate-950">${escapeHtml(r.drug_a)} ↔ ${escapeHtml(r.drug_b)}</h3>
+              <span class="ml-auto inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-semibold ${badgeClass}">${escapeHtml(sev)}</span>
+            </div>
+          </div>
+          <div class="space-y-4 px-5 py-4 text-sm">
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Summary</p>
+              <p class="mt-1 text-slate-800">${escapeHtml(r.summary || '')}</p>
+            </div>
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Mechanism</p>
+              <p class="mt-1 text-slate-800">${escapeHtml(r.mechanism || '')}</p>
+            </div>
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Symptoms to watch for</p>
+              <ul class="mt-2 list-inside list-disc space-y-1 text-slate-800">
+                ${symptoms.map((s) => `<li>${escapeHtml(String(s))}</li>`).join('')}
+              </ul>
+            </div>
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Recommendation</p>
+              <p class="mt-1 text-slate-800">${escapeHtml(r.recommendation || '')}</p>
+            </div>
+            <div class="flex flex-wrap gap-3 border-t border-slate-100 pt-4">
+              <a class="text-sm font-medium text-emerald-700 underline decoration-emerald-300 underline-offset-2 hover:text-emerald-800" href="${escapeAttr(fdaSearchUrl(r.drug_a))}" target="_blank" rel="noopener noreferrer">View FDA source — ${escapeHtml(r.drug_a)}</a>
+              <a class="text-sm font-medium text-emerald-700 underline decoration-emerald-300 underline-offset-2 hover:text-emerald-800" href="${escapeAttr(fdaSearchUrl(r.drug_b))}" target="_blank" rel="noopener noreferrer">View FDA source — ${escapeHtml(r.drug_b)}</a>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function escapeHtml(s) {
+      const div = document.createElement('div');
+      div.textContent = s;
+      return div.innerHTML;
+    }
+
+    function escapeAttr(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;');
+    }
+
+    analyzeBtn.addEventListener('click', async () => {
+      clearAlert();
+      resultsSection.classList.add('hidden');
+      resultsEl.innerHTML = '';
+
+      const drugs = [...document.querySelectorAll('.drug-input')]
+        .map((el) => el.value.trim())
+        .filter(Boolean);
+
+      if (drugs.length < 2) {
+        showAlert('error', 'Please enter at least two drug or supplement names.');
+        return;
+      }
+      if (drugs.length > MAX_DRUGS) {
+        showAlert('error', `Please enter at most ${MAX_DRUGS} names.`);
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const res = await fetch('/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ drugs }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showAlert('error', data.error || 'Request failed.');
+          return;
+        }
+
+        if (data.not_found && data.not_found.length) {
+          const list = data.not_found.map((d) => `<strong>${escapeHtml(d)}</strong>`).join(', ');
+          showAlert('warn', `No FDA label match for: ${list}. Pairs may still run with limited text.`);
+        }
+
+        resultsSection.classList.remove('hidden');
+        const pairCount = data.total_pairs ?? (data.results || []).length;
+        resultsMeta.textContent = `${pairCount} pair${pairCount === 1 ? '' : 's'} analyzed`;
+
+        if (data.errors && data.errors.length) {
+          data.errors.forEach((e) => {
+            resultsEl.innerHTML += `
+              <div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+                <strong>${escapeHtml(e.drug_a)} ↔ ${escapeHtml(e.drug_b)}</strong>: ${escapeHtml(e.error)}
+              </div>`;
+          });
+        }
+
+        (data.results || []).forEach((r) => {
+          resultsEl.innerHTML += renderCard(r);
+        });
+      } catch (err) {
+        showAlert('error', 'Network error. Check that the server is running and try again.');
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    });
+  </script>
+</body>
+</html>
